@@ -1,0 +1,33 @@
+# Design goals
+
+Pyguard is a standalone static analyzer for Python engineering policies.
+
+## Requirements
+
+- Zero-configuration operation with strong built-in defaults.
+- Deterministic, actionable diagnostics and stable rule identifiers.
+- Full-checkout and Git-baseline analysis.
+- Machine-readable output and predictable exit codes for CI.
+- No execution of analyzed source code, no network requirement, and no runtime
+  dependency on an LLM or coding-agent framework.
+- New default rules must demonstrate incremental value over established static
+  analysis tools and be supported by representative tests.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for rule admission criteria.
+
+## Limitations
+
+The current implementation is syntactic, not a type inference engine.
+It can miss indirect aliases, shadowing, dynamic imports, overloaded functions,
+and complex annotation changes. Contract comparisons match names within
+the same source file. Baseline matching uses per-file rule/evidence counts.
+
+Validation configuration changes are reported for review; the analyzer does not
+determine whether every edit strengthens or weakens a policy. A Git checkout is
+required. Ignored untracked files, submodules, symlinks, and non-UTF-8 source
+files are outside the current scan scope.
+
+## Non-goals
+
+Replace a type checker, duplicate established lint rules, execute target
+projects, or provide a general-purpose agent orchestration framework.
