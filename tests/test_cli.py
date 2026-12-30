@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -58,3 +59,17 @@ def test_missing_base_has_actionable_error(tmp_path: Path) -> None:
     assert result.returncode == 2
     assert "analysis incomplete" in result.stderr
     assert "Fetch the base commit" in result.stderr
+
+
+def test_justified_exceptions_have_successful_ci_exit(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", str(tmp_path)], check=True, capture_output=True)
+    (tmp_path / "example.py").write_text(
+        "def lookup(data: dict[str, int]): ...  "
+        "# pyguard: allow[MAP001] -- Runtime key space.\n"
+    )
+    result = run_cli(tmp_path)
+    assert result.returncode == 0
+    assert "1 suppressed finding(s)" in result.stdout
+    machine = run_cli(tmp_path, "--format", "json")
+    assert machine.returncode == 0
+    assert json.loads(machine.stdout)[0]["suppressed"] is True

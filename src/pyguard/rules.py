@@ -5,7 +5,10 @@ import tokenize
 from collections import Counter
 from collections.abc import Iterator
 
+from pyguard.mapping import check_mappings
 from pyguard.model import Finding, Rule
+from pyguard.suppressions import apply_suppressions
+from pyguard.syntax import annotation_parts, diagnostic, import_aliases, resolve_name
 
 RULES = {
     rule.code: rule
@@ -55,6 +58,40 @@ RULES = {
             "This finding is syntactic evidence, not a subtype analysis.",
         ),
         Rule(
+            "MAP001",
+            "A dynamic mapping in a function contract leaves the set of keys "
+            "unspecified even when the key and value types are known.",
+            "Use a TypedDict or a domain model for fixed-schema data. "
+            "For a genuinely runtime-defined key space, keep the mapping and "
+            "document the exception with # pyguard: allow[MAP001] -- reason.",
+            "Do not replace Mapping with dict, Any, object, an opaque alias, "
+            "or a wrapper that merely conceals the same dynamic contract.",
+            "Lookup tables, caches, and external APIs can justify open key "
+            "spaces. Explain why the key set cannot be defined statically.",
+        ),
+        Rule(
+            "MAP002",
+            "Dynamic mapping lookups and optional access to required fields "
+            "can obscure a statically defined data contract.",
+            "Use a declared field or literal indexing of a required TypedDict "
+            "field. Keep get() for declared optional fields. For a necessary "
+            "dynamic lookup, use # pyguard: allow[MAP002] -- reason.",
+            "Do not exchange get() for dynamic indexing merely to hide a "
+            "missing data contract, or add casts or assertions to compensate.",
+            "Open-ended associative lookups and generic schema introspection "
+            "may be legitimate. Document the runtime-key requirement.",
+        ),
+        Rule(
+            "SUP001",
+            "Exceptions must be specific, justified, and applicable.",
+            "Use # pyguard: allow[MAP001] -- concrete reason (or MAP002) "
+            "on the finding line or immediately before it. Remove stale "
+            "or duplicate directives.",
+            "Do not use blanket, unknown, empty, or self-suppressing directives.",
+            "A valid directive records a justification, not independent approval. "
+            "Review it in the same way as other code.",
+        ),
+        Rule(
             "POL001",
             "Validation settings determine what is checked. A change can "
             "alter the meaning of a passing CI result.",
@@ -80,33 +117,6 @@ SUPPRESSION = re.compile(
 )
 
 
-def qualified_name(node: ast.expr) -> str:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        return f"{qualified_name(node.value)}.{node.attr}"
-    return ""
-
-
-def import_aliases(tree: ast.AST) -> dict[str, str]:
-    aliases: dict[str, str] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.asname:
-                    aliases[alias.asname] = alias.name
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            for alias in node.names:
-                aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-    return aliases
-
-
-def resolve_name(node: ast.expr, aliases: dict[str, str]) -> str:
-    name = qualified_name(node)
-    root, separator, suffix = name.partition(".")
-    return aliases.get(root, root) + separator + suffix
-
-
 def annotations(tree: ast.AST) -> Iterator[ast.expr]:
     for node in ast.walk(tree):
         if isinstance(node, ast.arg) and node.annotation:
@@ -118,33 +128,7 @@ def annotations(tree: ast.AST) -> Iterator[ast.expr]:
             yield node.annotation
 
 
-def annotation_parts(node: ast.expr) -> Iterator[ast.expr]:
-    # Traverse type positions, not Literal values or Annotated metadata.
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        try:
-            yield from annotation_parts(ast.parse(node.value, mode="eval").body)
-        except SyntaxError:
-            return
-    elif isinstance(node, ast.Subscript):
-        yield node.value
-        base = qualified_name(node.value).split(".")[-1]
-        if base == "Literal":
-            return
-        items = (
-            node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
-        )
-        for item in items[:1] if base == "Annotated" else items:
-            yield from annotation_parts(item)
-    elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-        yield from annotation_parts(node.left)
-        yield from annotation_parts(node.right)
-    elif isinstance(node, (ast.Tuple, ast.List)):
-        for item in node.elts:
-            yield from annotation_parts(item)
-    else:
-        yield node
-
-
+# pyguard: allow[MAP001] -- Import names vary with the analyzed source.
 def broad_names(node: ast.expr, aliases: dict[str, str]) -> set[str]:
     return {
         name
@@ -153,31 +137,9 @@ def broad_names(node: ast.expr, aliases: dict[str, str]) -> set[str]:
     }
 
 
-def diagnostic(
-    path: str,
-    node: ast.expr | ast.stmt,
-    code: str,
-    message: str,
-    evidence: str,
-    *,
-    before: str | None = None,
-    after: str | None = None,
-    display_evidence: str | None = None,
-) -> Finding:
-    return Finding(
-        path=path,
-        line=node.lineno,
-        column=node.col_offset + 1,
-        code=code,
-        message=message,
-        evidence=evidence,
-        before=before,
-        after=after,
-        display_evidence=display_evidence,
-    )
-
-
-def check_source(path: str, source: str) -> list[Finding]:
+def check_source(
+    path: str, source: str, *, include_suppressed: bool = False
+) -> list[Finding]:
     tree = ast.parse(source, filename=path)
     aliases = import_aliases(tree)
     findings: list[Finding] = []
@@ -231,7 +193,12 @@ def check_source(path: str, source: str) -> list[Finding]:
                     display_evidence=match.group(0),
                 )
             )
-    return sorted(findings, key=lambda item: (item.line, item.column, item.code))
+    findings.extend(check_mappings(path, tree, aliases))
+    findings = apply_suppressions(path, source, findings)
+    return sorted(
+        (item for item in findings if include_suppressed or not item.suppressed),
+        key=lambda item: (item.line, item.column, item.code),
+    )
 
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -248,6 +215,7 @@ def public_functions(
                 yield f"{prefix}{node.name}", node
 
 
+# pyguard: allow[MAP001] -- Parameter names are read from the source signature.
 def signature(node: Function) -> dict[str, ast.expr | None]:
     args = node.args
     parameters = [*args.posonlyargs, *args.args, *args.kwonlyargs]
@@ -260,6 +228,7 @@ def signature(node: Function) -> dict[str, ast.expr | None]:
     return result
 
 
+# pyguard: allow[MAP001] -- Function names are discovered during analysis.
 def unique_functions(tree: ast.Module) -> dict[str, Function]:
     functions = list(public_functions(tree))
     counts = Counter(name for name, _ in functions)
@@ -308,10 +277,10 @@ def new_findings(
     previous: list[Finding], current: list[Finding]
 ) -> list[Finding]:
     # Ignore line offsets; consume matching existing findings as a multiset.
-    baseline = Counter((item.code, item.evidence) for item in previous)
+    baseline = Counter((item.code, item.evidence, item.suppressed) for item in previous)
     result: list[Finding] = []
     for item in current:
-        key = (item.code, item.evidence)
+        key = (item.code, item.evidence, item.suppressed)
         if baseline[key] > 0:
             baseline[key] -= 1
         else:

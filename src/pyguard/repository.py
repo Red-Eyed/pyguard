@@ -87,20 +87,27 @@ def policy_change(path: str, before: str, after: str) -> list[Finding]:
 
 
 def compare_file(
-    path: str, before: str, after: str, *, include_source: bool = True
+    path: str, before: str, after: str, *, include_source: bool = True,
+    include_suppressed: bool = False
 ) -> list[Finding]:
     findings = policy_change(path, before, after)
     if path.endswith((".py", ".pyi")):
         if include_source:
             findings.extend(
-                new_findings(check_source(path, before), check_source(path, after))
+                item
+                for item in new_findings(
+                    check_source(path, before, include_suppressed=True),
+                    check_source(path, after, include_suppressed=True),
+                )
+                if include_suppressed or not item.suppressed
             )
         findings.extend(check_contracts(path, before, after))
     return findings
 
 
 def changed_findings(
-    root: Path, base: str, *, include_source: bool = True
+    root: Path, base: str, *, include_source: bool = True,
+    include_suppressed: bool = False
 ) -> list[Finding]:
     # Validate the supplied reference before reading paths.
     revision = git(root, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
@@ -128,18 +135,28 @@ def changed_findings(
         after = file.read_text(encoding="utf-8") if file.is_file() else ""
         if before != after:
             findings.extend(
-                compare_file(path, before, after, include_source=include_source)
+                compare_file(
+                    path, before, after, include_source=include_source,
+                    include_suppressed=include_suppressed,
+                )
             )
     return findings
 
 
-def full_findings(root: Path) -> list[Finding]:
+def full_findings(
+    root: Path, *, include_suppressed: bool = False
+) -> list[Finding]:
     paths = working_paths(root)
     findings: list[Finding] = []
     for path in sorted(paths):
         file = root / path
         if path.endswith((".py", ".pyi")) and file.is_file() and not file.is_symlink():
-            findings.extend(check_source(path, file.read_text(encoding="utf-8")))
+            findings.extend(
+                check_source(
+                    path, file.read_text(encoding="utf-8"),
+                    include_suppressed=include_suppressed,
+                )
+            )
     return findings
 
 
@@ -160,15 +177,18 @@ def default_baseline(root: Path) -> str | None:
 
 
 def check_repository(
-    root: Path, *, base: str | None = None, changed_only: bool = False
+    root: Path, *, base: str | None = None, changed_only: bool = False,
+    include_suppressed: bool = False
 ) -> tuple[list[Finding], str | None]:
     baseline = base if base is not None else default_baseline(root)
     if baseline is None:
-        return full_findings(root), None
+        return full_findings(root, include_suppressed=include_suppressed), None
     if changed_only:
-        findings = changed_findings(root, baseline)
+        findings = changed_findings(
+            root, baseline, include_suppressed=include_suppressed
+        )
     else:
-        findings = full_findings(root)
+        findings = full_findings(root, include_suppressed=include_suppressed)
         findings.extend(changed_findings(root, baseline, include_source=False))
     return sorted(
         findings, key=lambda item: (item.path, item.line, item.column, item.code)

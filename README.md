@@ -37,7 +37,7 @@ pyguard explain TYPE004
   the pull request and target branch.
 - Exit status: 0 = clean, 1 = findings, 2 = operational or parse error.
 
-## Initial rule set
+## Rule set
 
 | Code | Intent |
 | --- | --- |
@@ -45,6 +45,9 @@ pyguard explain TYPE004
 | TYPE002 | Detect typing casts |
 | TYPE003 | Detect diagnostic suppressions and no-type-check decorators |
 | TYPE004 | Detect removal or obvious broadening of existing public function annotations |
+| MAP001 | Require explicit schemas instead of open-key mapping signatures |
+| MAP002 | Review dynamic mapping lookups and optional access to required fields |
+| SUP001 | Reject malformed, unjustified or stale exceptions |
 | POL001 | Require review of changes to validation configuration |
 
 See [RULES.md](RULES.md) for the complete catalog. New rules require the
@@ -52,9 +55,35 @@ contribution criteria in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 These are deliberately conservative policy signals, not proofs of incorrectness.
 For instance, `object` and casts can be legitimate. Review findings in context.
-An approved-exception mechanism is planned; the initial version has no inline
-suppression syntax. Rule selection is available for experimentation but must not
-be treated as a security boundary.
+Rule selection is available for experimentation but must not be treated as a
+security boundary.
+
+## Documented exceptions
+
+Prefer explicit record schemas, including TypedDict. For truly open-ended
+lookup tables, document the exception at the relevant line:
+
+```python
+def lookup(
+    # pyguard: allow[MAP001] -- External identifiers are assigned at runtime.
+    registry: dict[str, int],
+    identifier: str,
+) -> int:
+    # pyguard: allow[MAP002] -- An external identifier may not be registered.
+    return registry.get(identifier, 0)
+```
+
+The directive may also be placed at the end of the finding's starting line.
+For a multiline annotation, put it on or immediately before the line where the
+annotation starts. Each directive names exactly one rule and requires a
+non-empty justification. Unknown, unsupported, duplicate, malformed and
+unused directives fail with SUP001. File-wide exceptions are not supported.
+
+Only MAP001 and MAP002 are currently suppressible. Other policy failures
+remain errors. Exceptions must be reviewed; a non-empty reason is not evidence
+of approval. The normal report lists the exception locations and the number of
+suppressed findings. A check with only valid exceptions exits successfully.
+In changed mode, only newly introduced findings and exceptions are reported.
 
 ## Diagnostic output
 
@@ -82,7 +111,8 @@ scanning a project.
 
 `pyguard --format json` emits a JSON array with a stable rule identifier,
 location, message, evidence, intent, remediation, alternatives to avoid,
-review guidance, and before/after fields when applicable. Use the exit status
+review guidance, a `suppressed` boolean, and before/after fields when applicable.
+Suppressed records use severity `suppressed` rather than `error`. Use the exit status
 to distinguish policy violations from incomplete checks. Operational problems
 are reported on stderr with corrective guidance. Source-derived evidence is
 bounded and quoted; arbitrary suppression comments and cast value expressions

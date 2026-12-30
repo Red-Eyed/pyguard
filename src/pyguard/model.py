@@ -14,6 +14,7 @@ class Finding:
     # A bounded, relevant diagnostic excerpt can be different from the evidence
     # retained internally for baseline matching.
     display_evidence: str | None = None
+    suppressed: bool = False
 
 
 @dataclass(frozen=True)

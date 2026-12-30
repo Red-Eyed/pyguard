@@ -12,7 +12,7 @@ def test_nested_qualified_and_forward_annotations() -> None:
         "from typing import Any as A\n"
         "def f(x: list[A]) -> 'dict[str, object]': ...\n"
         "y: t.Any\n"
-    ) == ["TYPE001", "TYPE001", "TYPE001"]
+    ) == ["TYPE001", "MAP001", "TYPE001", "TYPE001"]
 
 
 def test_valid_annotations_and_non_type_positions() -> None:

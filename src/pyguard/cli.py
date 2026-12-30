@@ -45,7 +45,7 @@ def main() -> int:
     try:
         root = repository_root(args.root)
         findings, baseline = check_repository(
-            root, base=args.base, changed_only=args.changed
+            root, base=args.base, changed_only=args.changed, include_suppressed=True
         )
         if baseline is None:
             print(
@@ -82,4 +82,4 @@ def main() -> int:
     output = render_json(findings) if args.format == "json" else render_text(findings)
     if output:
         print(output)
-    return int(bool(findings))
+    return int(any(not item.suppressed for item in findings))
