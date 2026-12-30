@@ -5,7 +5,12 @@ Pyguard is a standalone static analyzer for Python engineering policies.
 ## Requirements
 
 - Zero-configuration operation with strong built-in defaults.
-- Deterministic, actionable diagnostics and stable rule identifiers.
+- Deterministic, actionable diagnostics and stable rule identifiers. A finding
+  identifies the concrete evidence, engineering rationale, remediation, invalid
+  workarounds, and when independent review is appropriate. Diagnostics are
+  suitable for both humans and automated code repair.
+- Historical diagnostics expose the relevant before/after contracts. Output
+  remains concise, structured, and distinct from untrusted source evidence.
 - Full-checkout and Git-baseline analysis.
 - Machine-readable output and predictable exit codes for CI.
 - No execution of analyzed source code, no network requirement, and no runtime

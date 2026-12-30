@@ -12,29 +12,59 @@ RULES = {
     for rule in (
         Rule(
             "TYPE001",
-            "Avoid unnecessarily broad explicit annotations.",
-            "Use a concrete domain type, Protocol, or type parameter. "
-            "Use an approved exception for legitimate opaque values.",
+            "Broad annotations can discard useful domain information. "
+            "Any bypasses static checks; object permits only operations valid "
+            "for arbitrary objects.",
+            "Derive the annotation from the function's actual contract. "
+            "Use a concrete type, a typed collection, a Protocol, or a "
+            "type parameter where appropriate.",
+            "Do not substitute object for Any, move the broad annotation into "
+            "an alias, add a cast or suppression, or disable the rule.",
+            "An intentionally opaque input can legitimately use object. "
+            "Request review if a more specific annotation changes the contract.",
         ),
         Rule(
             "TYPE002",
-            "Do not bypass type checking with casts.",
-            "Use type narrowing, validation, or correct the type contract.",
+            "A cast asserts a type without validating the value at runtime.",
+            "Establish the needed type through validation or narrowing, "
+            "or repair the upstream annotation so the checker can infer it.",
+            "Do not add another cast, widen the value to Any or object, "
+            "or suppress the type-checker diagnostic.",
+            "When an invariant cannot be represented in the type system, "
+            "request review and explain the independent evidence for the cast.",
         ),
         Rule(
             "TYPE003",
-            "Do not suppress validation diagnostics silently.",
-            "Fix the underlying problem or obtain an approved exception.",
+            "Suppressions can hide an unresolved validation failure.",
+            "Inspect the diagnostic being suppressed and fix its cause. "
+            "Remove the suppression once the code passes the original check.",
+            "Do not replace the suppression with another ignore mechanism, "
+            "weaken the checker configuration, or exclude the source file.",
+            "If the diagnostic is incorrect or a documented exception is "
+            "needed, request review rather than silently hiding it.",
         ),
         Rule(
             "TYPE004",
-            "Preserve existing annotated function contracts.",
-            "Restore the annotation or request review of the contract change.",
+            "Removing or broadening an existing annotation loses information "
+            "from the previously declared function contract.",
+            "Compare the previous and current annotations. Restore the precise "
+            "contract or express the intended change with a concrete type.",
+            "Do not remove other annotations, use Any or object as a "
+            "workaround, add casts, or suppress diagnostics.",
+            "If the change is an intentional API alteration, request review. "
+            "This finding is syntactic evidence, not a subtype analysis.",
         ),
         Rule(
             "POL001",
-            "Changes to validation policy require independent review.",
-            "Keep quality gates intact; request review for policy changes.",
+            "Validation settings determine what is checked. A change can "
+            "alter the meaning of a passing CI result.",
+            "Review the stated configuration change against the trusted "
+            "baseline, preserve required checks, and validate the original "
+            "quality gate.",
+            "Do not disable rules, omit files, change the comparison baseline, "
+            "or remove failing validation steps just to produce a green result.",
+            "A configuration change may improve validation. Request independent "
+            "review of intentional changes; do not revert them automatically.",
         ),
     )
 }
@@ -124,16 +154,26 @@ def broad_names(node: ast.expr, aliases: dict[str, str]) -> set[str]:
 
 
 def diagnostic(
-    path: str, node: ast.expr | ast.stmt, code: str, evidence: str
+    path: str,
+    node: ast.expr | ast.stmt,
+    code: str,
+    message: str,
+    evidence: str,
+    *,
+    before: str | None = None,
+    after: str | None = None,
+    display_evidence: str | None = None,
 ) -> Finding:
-    rule = RULES[code]
     return Finding(
-        path,
-        node.lineno,
-        node.col_offset + 1,
-        code,
-        f"{rule.intent} {rule.remediation}",
-        evidence,
+        path=path,
+        line=node.lineno,
+        column=node.col_offset + 1,
+        code=code,
+        message=message,
+        evidence=evidence,
+        before=before,
+        after=after,
+        display_evidence=display_evidence,
     )
 
 
@@ -144,31 +184,51 @@ def check_source(path: str, source: str) -> list[Finding]:
 
     for annotation in annotations(tree):
         for name in sorted(broad_names(annotation, aliases)):
-            findings.append(diagnostic(path, annotation, "TYPE001", name))
+            findings.append(
+                diagnostic(path, annotation, "TYPE001", "Broad type annotation.", name)
+            )
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             name = resolve_name(node.func, aliases)
             if name in CASTS:
-                findings.append(diagnostic(path, node, "TYPE002", ast.unparse(node)))
+                findings.append(
+                    diagnostic(
+                        path,
+                        node,
+                        "TYPE002",
+                        "Unchecked typing cast.",
+                        ast.unparse(node),
+                        display_evidence=name,
+                    )
+                )
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             for decorator in node.decorator_list:
                 name = resolve_name(decorator, aliases)
                 if name in NO_CHECK:
-                    findings.append(diagnostic(path, decorator, "TYPE003", name))
+                    findings.append(
+                        diagnostic(
+                            path, decorator, "TYPE003", "Type checking disabled.", name
+                        )
+                    )
 
     tokens = tokenize.generate_tokens(io.StringIO(source).readline)
     for token in tokens:
-        if token.type == tokenize.COMMENT and SUPPRESSION.search(token.string):
-            rule = RULES["TYPE003"]
+        match = (
+            SUPPRESSION.search(token.string)
+            if token.type == tokenize.COMMENT
+            else None
+        )
+        if match:
             findings.append(
                 Finding(
-                    path,
-                    token.start[0],
-                    token.start[1] + 1,
-                    rule.code,
-                    f"{rule.intent} {rule.remediation}",
-                    token.string.strip(),
+                    path=path,
+                    line=token.start[0],
+                    column=token.start[1] + 1,
+                    code="TYPE003",
+                    message="Diagnostic suppression found.",
+                    evidence=token.string.strip(),
+                    display_evidence=match.group(0),
                 )
             )
     return sorted(findings, key=lambda item: (item.line, item.column, item.code))
@@ -235,7 +295,10 @@ def check_contracts(path: str, before: str, after: str) -> list[Finding]:
                         path,
                         node,
                         "TYPE004",
+                        f"Existing annotation {change}.",
                         f"{name}: {parameter} annotation {change}",
+                        before=ast.unparse(old_type),
+                        after=ast.unparse(new_type) if new_type is not None else None,
                     )
                 )
     return findings

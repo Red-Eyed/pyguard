@@ -56,6 +56,38 @@ An approved-exception mechanism is planned; the initial version has no inline
 suppression syntax. Rule selection is available for experimentation but must not
 be treated as a security boundary.
 
+## Diagnostic output
+
+Diagnostics are designed for human review, coding assistants, and CI. Each
+finding identifies the file, line, rule, and concrete evidence. Related
+findings share one explanation and remediation guide, avoiding repetitive
+output. Historical findings include the previous and current contract when
+available.
+
+```text
+example.py:1:4: TYPE001: Broad type annotation.
+  Evidence: "object"
+
+Rule guidance:
+TYPE001:
+  Why: Broad annotations can discard useful domain information.
+  Fix: Derive the annotation from the function's actual contract.
+  Avoid: Substituting another broad annotation or suppressing the check.
+  Review: Intentionally opaque inputs may be valid.
+```
+
+The example is abbreviated. The actual diagnostic includes the complete rule
+guidance. `pyguard explain TYPE001` prints the full explanation without
+scanning a project.
+
+`pyguard --format json` emits a JSON array with a stable rule identifier,
+location, message, evidence, intent, remediation, alternatives to avoid,
+review guidance, and before/after fields when applicable. Use the exit status
+to distinguish policy violations from incomplete checks. Operational problems
+are reported on stderr with corrective guidance. Source-derived evidence is
+bounded and quoted; arbitrary suppression comments and cast value expressions
+are not printed.
+
 ## Reuse across repositories
 
 Run a centrally installed package on any development host or CI runner.

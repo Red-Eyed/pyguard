@@ -3,7 +3,7 @@ import tomllib
 from pathlib import Path
 
 from pyguard.model import Finding
-from pyguard.rules import RULES, check_contracts, check_source, new_findings
+from pyguard.rules import check_contracts, check_source, new_findings
 
 POLICY_FILES = {
     "ruff.toml",
@@ -66,15 +66,22 @@ def policy_change(path: str, before: str, after: str) -> list[Finding]:
     )
     if not is_policy or policy_content(path, before) == policy_content(path, after):
         return []
-    rule = RULES["POL001"]
+    evidence = "validation configuration changed"
+    if Path(path).name == "pyproject.toml":
+        old = tomllib.loads(before).get("tool", {})
+        new = tomllib.loads(after).get("tool", {})
+        changed = [
+            f"tool.{key}" for key in POLICY_TOOLS if old.get(key) != new.get(key)
+        ]
+        evidence = ", ".join(changed)
     return [
         Finding(
-            path,
-            1,
-            1,
-            rule.code,
-            f"{rule.intent} {rule.remediation}",
-            "validation configuration changed",
+            path=path,
+            line=1,
+            column=1,
+            code="POL001",
+            message="Validation configuration differs from the baseline.",
+            evidence=evidence,
         )
     ]
 

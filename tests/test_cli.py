@@ -40,3 +40,21 @@ def test_catalog_exposes_every_rule(tmp_path: Path) -> None:
     assert set(line.split(":")[0] for line in result.stdout.splitlines()) == set(RULES)
     catalog = (Path(__file__).resolve().parents[1] / "RULES.md").read_text()
     assert all(f"| {code} |" in catalog for code in RULES)
+
+
+def test_syntax_error_is_an_incomplete_check(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", str(tmp_path)], check=True, capture_output=True)
+    (tmp_path / "example.py").write_text("def broken(")
+    result = run_cli(tmp_path)
+    assert result.returncode == 2
+    assert "analysis incomplete" in result.stderr
+    assert "example.py" in result.stderr
+    assert "Fix the syntax error" in result.stderr
+
+
+def test_missing_base_has_actionable_error(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", str(tmp_path)], check=True, capture_output=True)
+    result = run_cli(tmp_path, "--base", "missing-ref")
+    assert result.returncode == 2
+    assert "analysis incomplete" in result.stderr
+    assert "Fetch the base commit" in result.stderr
